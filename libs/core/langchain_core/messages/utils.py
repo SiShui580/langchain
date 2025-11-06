@@ -378,10 +378,16 @@ def convert_to_messages(
     """
     # Import here to avoid circular imports
     from langchain_core.prompt_values import PromptValue  # noqa: PLC0415
+    from langchain_core.messages.base import validate_message_sequence
 
     if isinstance(messages, PromptValue):
-        return messages.to_messages()
-    return [_convert_to_message(m) for m in messages]
+        converted = messages.to_messages()
+    else:
+        converted = [_convert_to_message(m) for m in messages]
+    
+    # Validate the message sequence
+    validate_message_sequence(converted)
+    return converted
 
 
 def _runnable_support(func: Callable) -> Callable:

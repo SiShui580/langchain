@@ -481,3 +481,40 @@ def get_msg_title_repr(title: str, *, bold: bool = False) -> str:
     if bold:
         padded = get_bolded_text(padded)
     return f"{sep}{padded}{second_sep}"
+
+
+def validate_message_sequence(messages: Sequence[BaseMessage]) -> None:
+    """Validate that tool messages are preceded by messages with tool_calls.
+
+    Args:
+        messages: Sequence of messages to validate.
+
+    Raises:
+        ValueError: If a tool message is not preceded by a message with tool_calls.
+    """
+    from langchain_core.messages.tool import ToolMessage
+
+    # Track all tool call IDs that have been seen
+    tool_call_ids = set()
+    
+    for i, message in enumerate(messages):
+        # Check if this is a tool message
+        if isinstance(message, ToolMessage):
+            # Check if tool_call_id is present
+            if not message.tool_call_id:
+                raise ValueError("Tool message must have a tool_call_id")
+                
+            # Check if this tool_call_id was mentioned in a previous message
+            if message.tool_call_id not in tool_call_ids:
+                raise ValueError(
+                    f"role为'tool'的messages必须响应前置带'tool_calls'的消息: "
+                    f"Tool message with tool_call_id '{message.tool_call_id}' at index {i} "
+                    f"is not preceded by a message with tool_calls containing this ID"
+                )
+        else:
+            # Check if this message has tool_calls
+            if hasattr(message, 'tool_calls') and message.tool_calls:
+                # Add all tool call IDs to the set
+                for tool_call in message.tool_calls:
+                    if hasattr(tool_call, 'id') and tool_call.id:
+                        tool_call_ids.add(tool_call.id)
