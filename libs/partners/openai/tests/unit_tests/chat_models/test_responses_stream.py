@@ -10,6 +10,7 @@ from openai.types.responses import (
     ResponseContentPartAddedEvent,
     ResponseContentPartDoneEvent,
     ResponseCreatedEvent,
+    ResponseIncompleteEvent,
     ResponseInProgressEvent,
     ResponseOutputItemAddedEvent,
     ResponseOutputItemDoneEvent,
@@ -756,3 +757,167 @@ def test_responses_stream(output_version: str, expected_content: list[dict]) -> 
         dumped = _strip_none(item.model_dump())
         _ = dumped.pop("status", None)
         assert dumped == payload["input"][idx]
+
+
+def test_responses_stream_incomplete() -> None:
+    """Test handling of response.incomplete event."""
+    llm = ChatOpenAI(
+        model="o4-mini", use_responses_api=True, output_version="responses/v1"
+    )
+    mock_client = MagicMock()
+
+    # Create a stream that ends with response.incomplete event
+    incomplete_stream = [
+        ResponseCreatedEvent(
+            response=Response(
+                id="resp_123",
+                created_at=1749734255.0,
+                error=None,
+                incomplete_details=None,
+                instructions=None,
+                metadata={},
+                model="o4-mini-2025-04-16",
+                object="response",
+                output=[],
+                parallel_tool_calls=True,
+                temperature=1.0,
+                tool_choice="auto",
+                tools=[],
+                top_p=1.0,
+                background=False,
+                max_output_tokens=None,
+                previous_response_id=None,
+                reasoning=Reasoning(
+                    effort="medium", generate_summary=None, summary="detailed"
+                ),
+                service_tier="auto",
+                status="in_progress",
+                text=ResponseTextConfig(format=ResponseFormatText(type="text")),
+                truncation="disabled",
+                usage=None,
+                user=None,
+            ),
+            sequence_number=0,
+            type="response.created",
+        ),
+        ResponseOutputItemAddedEvent(
+            item=ResponseOutputMessage(
+                id="msg_123",
+                content=[],
+                role="assistant",
+                status="in_progress",
+                encrypted_content=None,
+            ),
+            output_index=0,
+            sequence_number=1,
+            type="response.output_item.added",
+        ),
+        ResponseContentPartAddedEvent(
+            content_part=ResponseOutputText(
+                text="",
+                type="text",
+            ),
+            item_id="msg_123",
+            output_index=0,
+            sequence_number=2,
+            type="response.content_part.added",
+        ),
+        ResponseTextDeltaEvent(
+            delta="Hello",
+            item_id="msg_123",
+            output_index=0,
+            sequence_number=3,
+            type="response.text.delta",
+        ),
+        ResponseTextDeltaEvent(
+            delta=" world",
+            item_id="msg_123",
+            output_index=0,
+            sequence_number=4,
+            type="response.text.delta",
+        ),
+        ResponseIncompleteEvent(
+            response=Response(
+                id="resp_123",
+                created_at=1749734255.0,
+                error=None,
+                incomplete_details={"reason": "max_tokens"},
+                instructions=None,
+                metadata={},
+                model="o4-mini-2025-04-16",
+                object="response",
+                output=[
+                    ResponseOutputMessage(
+                        id="msg_123",
+                        content=[
+                            ResponseOutputText(
+                                text="Hello world",
+                                type="text",
+                            )
+                        ],
+                        role="assistant",
+                        status="completed",
+                        encrypted_content=None,
+                    )
+                ],
+                parallel_tool_calls=True,
+                temperature=1.0,
+                tool_choice="auto",
+                tools=[],
+                top_p=1.0,
+                background=False,
+                max_output_tokens=None,
+                previous_response_id=None,
+                reasoning=Reasoning(
+                    effort="medium", generate_summary=None, summary="detailed"
+                ),
+                service_tier="auto",
+                status="incomplete",
+                text=ResponseTextConfig(format=ResponseFormatText(type="text")),
+                truncation="disabled",
+                usage=ResponseUsage(
+                    input_tokens=10,
+                    input_tokens_details=InputTokensDetails(
+                        cached_tokens=0,
+                        reasoning_tokens=0,
+                        text_tokens=10,
+                    ),
+                    output_tokens=5,
+                    output_tokens_details=OutputTokensDetails(
+                        reasoning_tokens=0,
+                        text_tokens=5,
+                    ),
+                ),
+                user=None,
+            ),
+            sequence_number=5,
+            type="response.incomplete",
+        ),
+    ]
+
+    def mock_create(*args: Any, **kwargs: Any) -> MockSyncContextManager:
+        return MockSyncContextManager(incomplete_stream)
+
+    mock_client.responses.create = mock_create
+
+    full: BaseMessageChunk | None = None
+    chunks = []
+    with patch.object(llm, "root_client", mock_client):
+        for chunk in llm.stream("test"):
+            assert isinstance(chunk, AIMessageChunk)
+            full = chunk if full is None else full + chunk
+            chunks.append(chunk)
+    assert isinstance(full, AIMessageChunk)
+
+    # Check that we received the incomplete indicator
+    assert full.response_metadata.get("incomplete") is True
+    # Check that the content is correct
+    assert full.content == [
+        {"type": "text", "text": "Hello", "index": 0},
+        {"type": "text", "text": " world", "index": 1},
+        {"type": "text", "id": "msg_123", "index": 1},
+    ]
+    # Check that usage metadata is present
+    assert full.usage_metadata is not None
+    assert full.usage_metadata.input_tokens == 10
+    assert full.usage_metadata.output_tokens == 5

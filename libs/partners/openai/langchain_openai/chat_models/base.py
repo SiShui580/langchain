@@ -4327,6 +4327,26 @@ def _convert_responses_chunk_to_generation_chunk(
             k: v for k, v in msg.response_metadata.items() if k != "id"
         }
         chunk_position = "last"
+    elif chunk.type == "response.incomplete":
+        msg = cast(
+            AIMessage,
+            (
+                _construct_lc_result_from_responses_api(
+                    chunk.response, schema=schema, output_version=output_version
+                )
+                .generations[0]
+                .message
+            ),
+        )
+        if parsed := msg.additional_kwargs.get("parsed"):
+            additional_kwargs["parsed"] = parsed
+        usage_metadata = msg.usage_metadata
+        response_metadata = {
+            k: v for k, v in msg.response_metadata.items() if k != "id"
+        }
+        chunk_position = "last"
+        # Add indicator that the response is incomplete
+        response_metadata["incomplete"] = True
     elif chunk.type == "response.output_item.added" and chunk.item.type == "message":
         if output_version == "v0":
             id = chunk.item.id
